@@ -39,7 +39,7 @@ overview = data.table(country = countries,
                       list_species = vector("list", n),
                       n_species_valid = numeric(n),
                       list_species_valid = vector("list", n),
-                      tot_bat_activity = numeric(n)
+                      tot_dur_detect = numeric(n)
                       )
 i = 0
 
@@ -79,11 +79,14 @@ for (c in country_files){
   overview[i, n_species_valid := length(unique(file$class))]
   overview[i, list_species_valid := unique(file$class)]
   
-  #OLD:compute duration
-  file[, duration := end_time - start_time]
-  overview[i, tot_bat_activity := sum(file$duration)]
-
-  files[[basename(c)]] = file[, unique(file[, .(source_zip, source_file, country, class)])]
+  #compute total duration of detections
+  file[, duration := ifelse(class == "empty", 0, end_time - start_time)]
+  overview[i, tot_dur_detect := sum(file$duration)]
+  
+  files[[basename(c)]] = file[, .(tot_detect_duration = sum(duration),
+                                  n_detect = .N,
+                                  last_detect = last(end_time)), by = .(source_zip, source_file, country, class)]
+  files[[basename(c)]][class == "empty", n_detect := NA]
   
 }
 
