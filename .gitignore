@@ -47,3 +47,10 @@ po/*~
 
 # RStudio Connect folder
 rsconnect/
+
+# ABMS project: data and outputs (too large for GitHub; regenerate with the scripts)
+*.csv
+*.zip
+country_outputs/
+temp_unzip/
+plots/

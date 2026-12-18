@@ -5,6 +5,8 @@ library("data.table")
 library("stringr")
 
 
+## user settings ####
+# Folder with the BatDetect2 zip files. Adjust this path to your own machine.
 filepath = file.path("D:", "ABMS")
 
 # List all zip files
@@ -21,7 +23,7 @@ dir.create(temp_dir, showWarnings = FALSE)
 
 # Output directory for final country CSVs
 output_dir <- file.path(filepath, "country_outputs")
-#dir.create(output_dir, showWarnings = FALSE)
+dir.create(output_dir, showWarnings = FALSE)
 
 # --- Loop over countries (batches) ---
 for (country in countries) {

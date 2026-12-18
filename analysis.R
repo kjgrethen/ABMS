@@ -15,22 +15,33 @@ library(tidyverse)
 library(gratia) #model diagnostics
 library(DHARMa) #model diagnostics
 
+## user settings ####
+# Folder with the per-country CSVs written by data_extraction.R.
+# Adjust this path to your own machine before running.
 #filepath = file.path("D:", "ABMS", "country_outputs")
 filepath = file.path("C:/Users/au784040/Documents_C/ABMS_Biodiversa/country_outputs")
 
 # List all csv files
 country_files <- list.files(filepath, pattern = "\\.csv$", full.names = T)
 
-countries = c("Belgium", "Bulgaria", "Croatia", "Czech Republic", "Denmark", "Finland",
-              "Ireland", "Italy", "The Netherlands", "Slovakia", "Spain",       
-              "Sweden")
+# Display names per country, keyed by the file-name prefix written by
+# data_extraction.R (<key>_data.csv). Files are matched to rows of `overview`
+# by this key, so a missing or extra file no longer shifts the rows.
+# TODO (changes output): these names differ from the labels used in `data`
+#   further down ("Czech Republic" vs "Czechia", "Italy" vs "Bolzano",
+#   "The Netherlands" vs "Netherlands"). Harmonise them so the overview and
+#   the data can be joined.
+countries = c(belgium = "Belgium", bulgaria = "Bulgaria", croatia = "Croatia",
+              czech = "Czech Republic", denmark = "Denmark", finland = "Finland",
+              ireland = "Ireland", italy = "Italy", netherlands = "The Netherlands",
+              slovakia = "Slovakia", spain = "Spain", sweden = "Sweden")
 
 
 ## extract data by country #####
 n = length(countries)
 
 files = list()
-overview = data.table(country = countries, 
+overview = data.table(country = unname(countries), 
                       n_detect = numeric(n), 
                       n_files = numeric(n),
                       n_detect_valid = numeric(n),
@@ -41,14 +52,15 @@ overview = data.table(country = countries,
                       list_species_valid = vector("list", n),
                       tot_dur_detect = numeric(n)
                       )
-i = 0
-
-for (c in country_files){
-  i = i+1
+for (k in seq_along(country_files)){
+  cf = country_files[k]
+  # match the file to its row in `overview` by file-name prefix, not by position
+  i = match(sub("_data\\.csv$", "", basename(cf)), names(countries))
+  if (is.na(i)) stop("Unknown country file: ", basename(cf))
   
-  message("Processing ", i, "/", length(country_files), ": ", basename(country_files[i]))
+  message("Processing ", k, "/", length(country_files), ": ", basename(cf))
 
-  file = fread(c)
+  file = fread(cf)
   overview[i, n_detect := file[,.N]]
   overview[i, n_species := length(unique(file$class))]
   overview[i, list_species := unique(file$class)]
@@ -58,6 +70,9 @@ for (c in country_files){
   
  
   #filter for valid detections
+  # TODO (changes output): the default BatDetect2 model is trained on UK species
+  #   only; non-UK species (e.g. Hypsugo savii, Pipistrellus kuhlii, Vespertilio
+  #   murinus) cannot be predicted and end up in the nearest UK class.
   file[det_prob <= 0.495, class := "empty"]
   overview[i, n_detect_valid := file[class != "empty",.N]]
   
@@ -66,6 +81,11 @@ for (c in country_files){
   file[val != TRUE,class := "empty"]
   overview[i, n_files_valid := file[class != "empty", length(unique(source_file))]]
   
+  # TODO (changes output): "empty" rows are still included in the step below,
+  #   so the summed class_prob of low-confidence detections competes with the
+  #   real species, and a file with >= 2 valid calls can end up as "empty".
+  #   Consider computing `species` on file[class != "empty"] only and labelling
+  #   files without a winner as "empty" afterwards.
   #filter out most likely species per file
   species = file[, .(class_prob_sum = sum(class_prob),
                      class_prob_mean = mean(class_prob),
@@ -73,6 +93,8 @@ for (c in country_files){
                  by = .(source_file, class)]
   
   #keep only species with highest summed class probability
+  # TODO (changes output): ties keep several species for the same file
+  #   (duplicate rows); add a tie-break, e.g. highest n_calls.
   species = species[species[, .I[class_prob_sum == max(class_prob_sum)], by = source_file]$V1]
   file = file[species[,.(source_file, class)], on = .(source_file, class), nomatch = 0]
   
@@ -83,10 +105,12 @@ for (c in country_files){
   file[, duration := ifelse(class == "empty", 0, end_time - start_time)]
   overview[i, tot_dur_detect := sum(file$duration)]
   
-  files[[basename(c)]] = file[, .(tot_detect_duration = sum(duration),
+  # TODO (changes output): last(end_time) assumes rows are sorted by time;
+  #   max(end_time) would be safer.
+  files[[basename(cf)]] = file[, .(tot_detect_duration = sum(duration),
                                   n_detect = .N,
                                   last_detect = last(end_time)), by = .(source_zip, source_file, country, class)]
-  files[[basename(c)]][class == "empty", n_detect := NA]
+  files[[basename(cf)]][class == "empty", n_detect := NA]
   
 }
 
@@ -114,6 +138,8 @@ data[, timestamp := ymd_hms(paste(as.character(date), as.character(time)), tz = 
 #some corrupted file names need to be removed
 data = data[!is.na(timestamp),]
 data[, night := as.IDate(ifelse(time >= as.ITime("12:01:00"), date, date-1))]
+# TODO (changes output): yday() already returns 1-366, so +1 shifts every day
+#   by one. Check the dashed lines in the All_days plot (135.5, 227.5) if changed.
 data[, julian_day := yday(night)+1]
 
 fwrite(data, "overall_data.csv", sep = ",")
@@ -126,7 +152,9 @@ rm(species, files, file)
 
 #based on N detections per species
 
-#TODO: careful may need to be averaged across the two loactions instead of just n files
+# TODO (changes output): percentages pool both replicate locations per habitat,
+#   so the location with more recordings dominates. Consider computing shares
+#   per location (habitat_code) first and averaging them.
 agg <- data[, .(n_files = .N), by = .(country, habitat, genus)]
 agg = agg[genus != "empty",]
 agg[, percent := n_files/sum(n_files), by = .(country, habitat)]
@@ -157,7 +185,7 @@ ggplot(agg, aes(x = percent, y = country, fill = genus)) +
   theme_bw(base_size = 16)+
   theme(
     strip.background = element_rect(fill = "white", color = "black"),  # removes the grey background
-    axis.text.x = element_text(angle = 90, hjust = 1, vjust = 1)  # rotate 45 degrees
+    axis.text.x = element_text(angle = 90, hjust = 1, vjust = 1)  # rotate 90 degrees
   )
 
 ### available data ####
@@ -209,6 +237,12 @@ mean(agg$bats)
 var(agg$bats)
 # var > Mean -> (overdispersal) neg binom: make sure model is not zero-inflated
 
+# TODO (changes output): `bats` is the number of recordings with bats per night,
+#   which also depends on how many recordings were made (effort). Consider
+#   adding offset(log(n_files)) or modelling cbind(bats, no_bats) as binomial.
+# TODO (changes output): interaction(habitat, country) also creates
+#   habitat-country combinations without data (e.g. Finland grassland);
+#   use interaction(habitat, country, drop = TRUE) or a precomputed factor.
 formula <- bats ~ 
   
   #interaction of habitat and country
@@ -272,6 +306,7 @@ mean(agg$bats_present)
 var(agg$bats_present)
 # var < Mean 
 
+# TODO (changes output): see the interaction() note above (drop = TRUE).
 formula <- bats_present ~ 
   
   #interaction of habitat and country
@@ -298,8 +333,8 @@ gam_bin <- bam(formula,
 #appraisal:
 sim_res = simulateResiduals(gam_bin)
 plot(sim_res)
-testDispersion(sim_res) #neglectably small disp. value < 1
-testZeroInflation(sim_res) #problem -> clear zero-inflation
+testDispersion(sim_res) # not informative for 0/1 (Bernoulli) data
+testZeroInflation(sim_res) # not informative for presence/absence data
 
 appraise(
   gam_bin, 
@@ -308,6 +343,7 @@ appraise(
   type = 'deviance'
 )
 
+# TODO (changes output): predictions below come from gam_nb, should be gam_bin
 agg %>% 
   as_tibble %>% 
   mutate(
@@ -349,6 +385,10 @@ s_gam |>
     x = "Days of the year"
   )
 
+# TODO: this plot uses objects that are never created in this script
+#   (fv_trimmed, dat_model, area) and looks copied from another project.
+#   It is switched off until those are defined.
+if (FALSE) {
 All_days = ggplot(fv_trimmed, aes(x = julian_day, y = .fitted)) +
   # ADD VERTICAL DASHED LINES:
   geom_vline(
@@ -386,6 +426,7 @@ All_days = ggplot(fv_trimmed, aes(x = julian_day, y = .fitted)) +
   )
 
 
+dir.create("plots", showWarnings = FALSE)
 ggsave(
   filename = "plots/All_days.png",   
   plot = All_days,             
@@ -395,6 +436,7 @@ ggsave(
   unit = "cm",
   dpi = 300                    
 )
+}
 
 
 
@@ -414,7 +456,7 @@ hist(agg[, bats])
 
 ### OLD - percent total activity ####
 
-agg <- data[, .(tot_duration = sum(duration)), by = .(class)]
+agg <- data[, .(tot_duration = sum(tot_detect_duration)), by = .(class)]
 agg[, percent := tot_duration / sum(tot_duration) * 100]
 
 agg= agg[order(class),]
@@ -442,7 +484,7 @@ fwrite(agg, "species_activity_aggr.csv", sep = ",")
 
 #### by country ####
 
-agg <- data[, .(tot_duration = sum(duration)), by = .(genus, country)]
+agg <- data[, .(tot_duration = sum(tot_detect_duration)), by = .(genus, country)]
 agg[, percent := tot_duration / sum(tot_duration) * 100, by = country]
 agg[, genus := factor(genus, levels = sort(unique(genus)))]
 agg= agg[order(genus),]
@@ -497,7 +539,7 @@ ggsave("validation_by_country.png",valid_country, width = 15, height = 14, dpi =
 
 
 #overview[, country := factor(country, levels = country[order(-tot_bat_activity)])]
-overview[, tot_bat_activity := tot_bat_activity/60/60]
+overview[, tot_bat_activity := tot_dur_detect/60/60] # total detection duration in hours
 
 tot_act_country = ggplot(overview, aes(x = country)) +
   geom_col(aes(y = tot_bat_activity), fill = "steelblue") +
@@ -516,5 +558,6 @@ ggsave("activity_by_country.png",tot_act_country, width = 15, height = 14, dpi =
 
 overview[, species_excluded := Map(setdiff,list_species, list_species_valid)]
 
+# TODO: same table as overall_data.csv above (~500 MB written twice); keep one.
 fwrite(data, "species_activity.csv", sep = ",")
 fwrite(overview,"country_overview.csv",  sep = ",")
